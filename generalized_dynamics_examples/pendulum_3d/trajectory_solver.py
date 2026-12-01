@@ -13,21 +13,39 @@ def SolveExplicit(solver, q0, v0, T, N, nb_runs=1):
     
     return SolveMultipleRuns(solver, q0, v0, T, N, nb_runs)
 
+# Implicit Riccati recursion (Fatrop 'implicit_ocp_type'), dynamics F_k(u_k, x_k, x_{k+1}) = 0. Fatrop requires a
+# lower block-triangular J_k = dF_k/dx_{k+1} = [D 0; Phi -I]: the first nz states of x_{k+1} are implicit
+# (linsol_nb_of_implicit_states = nz), the first equations (the implicit ones) do not depend on the other states y_{k+1},
+# and the last ny equations read f(u_k, x_k, zeta_k) - y_{k+1} = 0.
+
 def SolveImplicit(solver, q0, v0, T, N, nb_runs=1):
+    # all states implicit (nz = nx, ny = 0): J = [-I 0; dt*I -I] is one block D
     solver.implicit = True
     solver.reformulate = False
     solver.accelerated = False
-    solver.restructure = False
+    solver.implicit_states = 'all'
+    
+    return SolveMultipleRuns(solver, q0, v0, T, N, nb_runs)
+
+def SolveImplicitVelocities(solver, q0, v0, T, N, nb_runs=1):
+    # the next velocities are the implicit states, in the natural state order (v, p, q):
+    # [v_k + vdot*dt - v_{k+1}; p_k + dt - p_{k+1}; q_k + v_{k+1}*dt - q_{k+1}] = 0, J = [-I 0 0; 0 -1 0; dt*I 0 -I],
+    # nz = 3n (D = -I, Phi = [0; dt*I]). Same partition as the reformulated problem (zeta_k = v_{k+1}).
+    solver.implicit = True
+    solver.reformulate = False
+    solver.accelerated = False
+    solver.implicit_states = 'velocities'
     
     return SolveMultipleRuns(solver, q0, v0, T, N, nb_runs)
 
 def SolveImplicitRestructured(solver, q0, v0, T, N, nb_runs=1):
-    # implicit Riccati recursion with the states reordered as (q, p, v), so that only the positions
-    # appear implicitly in the dynamics: J = [-I 0 dt*I; 0 -I 0; 0 0 -I]
+    # OBSOLETE: the states reordered as (q, p, v), only the positions implicit (nz = 3n):
+    # J = [-I 0 dt*I; 0 -I 0; 0 0 -I] is upper block-triangular (the position equations depend on v_{k+1}), which the
+    # implicit recursion of Fatrop no longer accepts. Kept to document the results in solution.pkl (index 5).
     solver.implicit = True
     solver.reformulate = False
     solver.accelerated = False
-    solver.restructure = True
+    solver.implicit_states = 'positions'
     
     return SolveMultipleRuns(solver, q0, v0, T, N, nb_runs)
 
@@ -45,6 +63,57 @@ def SolveAccelerated(solver, q0, v0, T, N, nb_runs=1):
     
     return SolveMultipleRuns(solver, q0, v0, T, N, nb_runs)
 
+# Solver settings per method, as set by the Solve* functions above (used by SolveInterleaved)
+METHODS = {
+    'explicit':            dict(implicit=False, reformulate=False, accelerated=False),
+    'normal':              dict(implicit=True, reformulate=True, accelerated=False),
+    'accelerated':         dict(implicit=True, reformulate=True, accelerated=True),
+    'implicit':            dict(implicit=True, reformulate=False, accelerated=False, implicit_states='all'),
+    'implicit_velocities': dict(implicit=True, reformulate=False, accelerated=False, implicit_states='velocities'),
+}
+
+def SolveInterleaved(solver, methods, q0, v0, T, N, nb_runs, nb_warmup=1):
+    # Timing protocol that keeps the comparison fair when the machine speed drifts (power state, other load, cores of
+    # different speed): every repetition solves each method once, the order of the methods rotates from one repetition
+    # to the next, and the first nb_warmup repetitions are not recorded. Returns {method: result or None}, where a
+    # result has the same layout as SolveMultipleRuns (lists over the recorded runs) plus the run index and the position
+    # of the method within its repetition. A method that fails once is dropped for the remaining repetitions.
+    collected = {m: dict(t_total=[], t_search_direction=[], nb_iterations=[], stats=[], run=[], position=[]) for m in methods}
+    last_sol, failed = {}, set()
+    for rep in range(nb_warmup + nb_runs):
+        shift = rep % len(methods)
+        order = [m for m in methods[shift:] + methods[:shift] if m not in failed]
+        warmup = rep < nb_warmup
+        print(f"Repetition {rep + 1}/{nb_warmup + nb_runs}{' (warm-up)' if warmup else ''}: {', '.join(order)}")
+        for position, m in enumerate(order):
+            for key, value in METHODS[m].items():
+                setattr(solver, key, value)
+            sol = solver.solve_baked_trajectory(q0=q0, v0=v0, T=T, N=N)
+            if not sol['success']:
+                # solver.sol still holds an earlier (successful) solve, possibly of another method
+                print(f"  {m} failed, it is skipped in the remaining repetitions")
+                failed.add(m)
+                continue
+            if warmup:
+                continue
+            stats = solver.sol.stats()
+            c = collected[m]
+            c['t_total'].append(stats['fatrop']['time_total'])
+            c['t_search_direction'].append(stats['fatrop']['compute_sd_time'])
+            c['nb_iterations'].append(solver.get_nb_iters())
+            c['stats'].append(stats)
+            c['run'].append(rep - nb_warmup)
+            c['position'].append(position)
+            last_sol[m] = sol
+    results = {}
+    for m in methods:
+        if m in failed or m not in last_sol:
+            results[m] = None
+        else:
+            results[m] = last_sol[m]
+            results[m].update(collected[m])
+    return results
+
 def SolveMultipleRuns(solver, q0, v0, T, N, nb_runs):
     t_total = []
     t_search_direction = []
@@ -53,6 +122,9 @@ def SolveMultipleRuns(solver, q0, v0, T, N, nb_runs):
     for run in range(nb_runs):
         print(f"Running solve, run {run+1}/{nb_runs}...")
         sol = solver.solve_baked_trajectory(q0=q0, v0=v0, T=T, N=N)
+        if not sol['success']:
+            # solver.sol still holds an earlier (successful) solve, possibly of another method
+            return None
         try:
             t_total.append(solver.sol.stats()['fatrop']['time_total'])
             t_search_direction.append(solver.sol.stats()['fatrop']['compute_sd_time'])
@@ -75,6 +147,9 @@ def PrintAveragedTimes(sol, method_name):
     print(f"  Search direction time:               {np.mean(sol['t_search_direction']):.3f}")
     print(f"  Search direction time per iteration: {np.mean(sol['t_search_direction'])/np.mean(sol['nb_iterations']):.3f}")
     print(f"  Number of iterations:                {int(np.mean(sol['nb_iterations']))}")
+    sd_per_iter = 1e3 * np.array(sol['t_search_direction']) / np.array(sol['nb_iterations'])
+    print(f"  Search direction time per iteration over the {len(sd_per_iter)} runs (ms): median {np.median(sd_per_iter):.1f}, "
+          f"min {sd_per_iter.min():.1f}, max {sd_per_iter.max():.1f}")
     func_eval_times = [sum([v for k, v in stat['fatrop'].items() if fnmatch(k, 'eval_*_time')]) for stat in sol['stats']]
     func_eval_time = np.mean(func_eval_times)
     func_eval_calls = np.mean([sum([v for k, v in stat['fatrop'].items() if fnmatch(k, 'eval_*_calls')]) for stat in sol['stats']])
@@ -99,7 +174,7 @@ class TrajectorySolver():
         self.implicit = implicit
         self.reformulate = False
         self.accelerated = False
-        self.restructure = False
+        self.implicit_states = 'all'  # implicit recursion: 'all', 'velocities' or 'positions' (see SolveImplicit*)
 
         # ocp params
         self.force_bounds = config['scenario']['force_bounds']
@@ -270,7 +345,10 @@ class TrajectorySolver():
             # create new dynamics and update initialization
             if self.introduce_zk_sparsily:
                 self.funcs['expl_dyn'] = Function("expl_dyn", [uk, xk], [vertcat(zk_true, q + zk_true*dt)], ['uk', 'xk'], ['zk'])
-                zk_true_init = self.funcs['x_init'](k)[-3*self.model.nb_pendulums:,:]
+                # zk_true is the next velocity v_{k+1}: initialize it with the velocity part of the state guess (v0), not
+                # with the last entries of x_init = (v0, q0), which are the positions. Same starting point as the implicit
+                # runs (v_{k+1} = v0).
+                zk_true_init = self.funcs['x_init'](k)[:3*self.model.nb_pendulums,:]
                 self.funcs["u_init"] = Function("u_init", [k], [vertcat(self.funcs['u_init'](k), zk_true_init)], ['k'], ['u_init'])
             else:
                 self.funcs['expl_dyn'] = Function("expl_dyn", [uk, xk], [zk], ['uk', 'xk'], ['zk'])
@@ -346,11 +424,11 @@ class TrajectorySolver():
         nu = eval_objk.sparsity_in(0).size1()
         nx = eval_objk.sparsity_in(1).size1()
 
-        # Reorder the states from (v, p, q) to (q, p, v) for the implicit Riccati recursion: the dynamics of the
-        # velocities (v_{k+1} = v_k + vdot*dt) and of p are explicit, only the positions
-        # (q_{k+1} = q_k + v_{k+1}*dt) are implicit, so the implicit states and equations come first.
+        # Only for the obsolete restructured variant (implicit_states == 'positions'): reorder the states from (v, p, q)
+        # to (q, p, v), with the velocities and p explicit and only the positions (q_{k+1} = q_k + v_{k+1}*dt)
+        # implicit, so the implicit states and equations come first. The other variants keep the order (v, p, q).
         # perm maps the new state order to the original one: x_new = x_old[perm], x_old = x_new[inv_perm].
-        restructure = self.implicit and not self.reformulate and self.restructure
+        restructure = self.implicit and not self.reformulate and self.implicit_states == 'positions'
         n_q = 3*self.model.nb_pendulums
         n_v = 3*self.model.nb_pendulums
         n_p = nx - n_q - n_v
@@ -413,8 +491,13 @@ class TrajectorySolver():
                 'problem_type': 'implicit_ocp_type',
             }
             if restructure:
-                # J = [D C; 0 -I] with D = -I for the positions
+                # J = [D C; 0 -I] with D = -I for the positions (upper block-triangular, obsolete)
                 fatrop_opts['linsol_nb_of_implicit_states'] = n_q
+            elif self.implicit_states == 'velocities':
+                # J = [D 0; Phi -I] with D = -I for the velocities, Phi = [0; dt*I]
+                fatrop_opts['linsol_nb_of_implicit_states'] = n_v
+            else:
+                assert self.implicit_states == 'all', self.implicit_states
             opti.solver('fatrop', {'error_on_fail': True, 'structure_detection': 'manual', 'expand': True,
                                    'nx': [nx]*(N+1), 'nu': [nu]*N + [0]}, fatrop_opts)
         else:

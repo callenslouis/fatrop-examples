@@ -39,7 +39,8 @@ opti:
   to_function: False # Leads to shape issues in visualizer -- to be debugged
   code_generate: False # Not yet supported
 
-nb_runs: 5  # Number of runs to perform (for averaging)
+nb_runs: 10  # Number of recorded repetitions (for averaging); each repetition solves every method once, in rotating order
+nb_warmup: 1 # Number of repetitions before those that are not recorded
 
 # visualizations
 visualize: true  # Whether to visualize the results
