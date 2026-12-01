@@ -3,6 +3,7 @@ import matplotlib.pyplot as plt
 import os
 import numpy as np
 import re
+import sys
 from pathlib import Path
 
 FOLDER = 'stored_solutions'
@@ -53,6 +54,40 @@ def get_all_stats():
         if stats:
             average_stats_per_type[problem_type] = average_stats(stats)
     return average_stats_per_type
+
+# benchmark files written by main.py: the stats of every solve of one benchmark run (+ metadata)
+BENCHMARK_FOLDER = 'benchmark_results'
+
+# the given benchmark file, or the most recent one in BENCHMARK_FOLDER
+def load_benchmark(path=None):
+    if path is None:
+        files = sorted(f for f in os.listdir(BENCHMARK_FOLDER) if f.startswith('benchmark_') and f.endswith('.pkl'))
+        if not files:
+            raise FileNotFoundError(f"No benchmark files found in {BENCHMARK_FOLDER}")
+        path = f'{BENCHMARK_FOLDER}/{files[-1]}'
+    with open(path, 'rb') as f:
+        return pkl.load(f), path
+
+# averaged stats for every ocp type with successful solves in a benchmark (warm-up runs excluded by default)
+def get_benchmark_stats(benchmark, include_warmup=False):
+    stats_per_type = {}
+    for solve in benchmark['solves']:
+        if solve['stats'] is None or (solve['warmup'] and not include_warmup):
+            continue
+        stats_per_type.setdefault(solve['problem_type'], []).append(solve['stats'])
+    return {problem_type: average_stats(stats_per_type[problem_type])
+            for problem_type in PROBLEM_TYPES if problem_type in stats_per_type}
+
+def print_benchmark_info(benchmark, path):
+    meta = benchmark['metadata']
+    print(f"\nBenchmark {path}: started {meta['started']}, finished {meta.get('finished', 'not (interrupted)')}")
+    for problem_type in PROBLEM_TYPES:
+        solves = [s for s in benchmark['solves'] if s['problem_type'] == problem_type and not s['warmup']]
+        if solves:
+            nb_failed = sum(s['status'] != 'success' for s in solves)
+            print(f"  {LABELS[problem_type]:<22}: {len(solves) - nb_failed} solves averaged"
+                  + (f", {nb_failed} failed" if nb_failed else ""))
+    print(f"  fatrop: {meta.get('fatrop_git')}, loaded: {list(meta.get('loaded_libraries', {}))}")
 
 def filter(avg_stats):
     filtered_stats = {'fatrop': {}}
@@ -123,12 +158,13 @@ def load_solutions():
 
     return ocp_data, accelerated_ocp_data
 
-def compute_relative_difference(time1, time2):
-    if time1 is None or time2 is None:
+# relative difference of value with respect to reference (in %), the reference is the denominator
+def compute_relative_difference(reference, value):
+    if reference is None or value is None:
         return None
-    if time1 == 0:
-        return float('inf')  # avoid division by zero, interpret as infinite improvement
-    return (time1 - time2) / time1 * 100
+    if reference == 0:
+        return float('inf')  # avoid division by zero
+    return (value - reference) / reference * 100
 
 def print_comparison(timings1, timings2, label1='OCP Type', label2='Accelerated OCP Type'):
     print(f"\n{'Timing':20} | {label1:20} | {label2:21} | {'Relative Difference (%)':20}")
@@ -136,7 +172,7 @@ def print_comparison(timings1, timings2, label1='OCP Type', label2='Accelerated 
     for key in timings1.keys():
         time1 = timings1[key]
         time2 = timings2.get(key, None)
-        rel_diff = compute_relative_difference(time2['mean'], time1['mean'])
+        rel_diff = compute_relative_difference(time1['mean'], time2['mean'])
         rel_diff_str = f"{rel_diff:.2f}%" if rel_diff is not None else "N/A"
         print(f"{key:<20} | {time1['mean']:11.4f} ({time1['std']:5.4f}) | {time2['mean']:12.4f} ({time2['std']:5.4f}) | {rel_diff_str:20}")
     print()
@@ -152,7 +188,7 @@ def print_comparison(timings1, timings2, label1='OCP Type', label2='Accelerated 
             iter2 = timings2['iterations_count']['mean']
             time1_per_iter = time1['mean'] / iter1 if iter1 > 0 else None
             time2_per_iter = time2['mean'] / iter2 if iter2 > 0 else None
-            rel_diff = compute_relative_difference(time2_per_iter, time1_per_iter)
+            rel_diff = compute_relative_difference(time1_per_iter, time2_per_iter)
             rel_diff_str = f"{rel_diff:.2f}%" if rel_diff is not None else "N/A"
             print(f"{key:<20} | {time1_per_iter:19.4f} | {time2_per_iter:22.4f} | {rel_diff_str:20}")
         else:
@@ -160,8 +196,15 @@ def print_comparison(timings1, timings2, label1='OCP Type', label2='Accelerated 
     print()
     
 # one column per ocp type, relative differences with respect to the normal ocp type
-def print_minimal_table():
-    filtered = {problem_type: filter(avg)['fatrop'] for problem_type, avg in get_all_stats().items()}
+# benchmark_file: a benchmark file of main.py (None: the solutions in stored_solutions)
+def print_minimal_table(benchmark_file=None):
+    if benchmark_file is None:
+        all_stats = get_all_stats()
+    else:
+        benchmark, path = load_benchmark(benchmark_file)
+        print_benchmark_info(benchmark, path)
+        all_stats = get_benchmark_stats(benchmark)
+    filtered = {problem_type: filter(avg)['fatrop'] for problem_type, avg in all_stats.items()}
     if not filtered:
         print("No stored solutions found.")
         return
@@ -201,6 +244,11 @@ def print_minimal_table():
     return
 
 if __name__ == '__main__':
+    # python post_process_test_gait.py <benchmark file | latest>: minimal table of a benchmark run of main.py
+    if len(sys.argv) > 1:
+        print_minimal_table(load_benchmark(None if sys.argv[1] == 'latest' else sys.argv[1])[1])
+        sys.exit(0)
+    # python post_process_test_gait.py: comparison tables of the solutions in stored_solutions
     avg_stats = get_all_stats()
     for problem_type in ['accelerated_ocp_type', 'implicit_ocp_type']:
         if 'ocp_type' in avg_stats and problem_type in avg_stats:

@@ -18,9 +18,13 @@ RUN apt-get update && apt-get install -y \
     && rm -rf /var/lib/apt/lists/*
 
 # Build and install BLASFEO
-# Pinned: newer BLASFEO changed the blasfeo_drowpe/dcolpe signatures, which breaks fatrop
+# Pinned to the commit of the randomized benchmark (fatrop Dockerfile): fatrop's LU and trsm kernels reproduce the
+# rounding of this build bit for bit (checked with the probes in fatrop's
+# unittest/implicit/claude_investigation/cpopt, TARGET=X64_AUTOMATIC). Much newer BLASFEO also changed the
+# blasfeo_drowpe/dcolpe signatures, which breaks fatrop.
+ARG BLASFEO_COMMIT=fb39d77a8c2d87805d38d41635a1402b5bcb9e18
 RUN git clone https://github.com/giaf/blasfeo.git && \
-    git -C blasfeo checkout 60493284741b3e4e5b0bf25155221d4b5f0b2232
+    git -C blasfeo checkout ${BLASFEO_COMMIT}
 RUN mkdir blasfeo/build && cd blasfeo/build && \
     cmake .. \
     -DTARGET=X64_AUTOMATIC \
@@ -35,11 +39,13 @@ RUN mkdir blasfeo/build && cd blasfeo/build && \
 #     -DCMAKE_INSTALL_PREFIX=/usr/local \
 #     -DCMAKE_BUILD_TYPE=Release && \
 #     make -j$(nproc) && make install
-# The branch head is downloaded first, so the clone below is not taken from the build cache when the
-# branch has new commits
-ADD https://api.github.com/repos/callenslouis/fatrop/git/refs/heads/fatropv1-implicit /tmp/fatrop_ref.json
+# Branch implicit-recursion-overhead: the optimized complete-pivoting LU kernel and trsm replicas (commit 76d0a50; same
+# algorithms and bit-identical results as fatropv1-implicit, which was used for the thesis tables of 6 November).
+# Pinned to a commit so the build is reproducible; to use another version, pass
+# --build-arg FATROP_REF=<commit> (a branch name works too, but then add --no-cache to get its newest head).
+ARG FATROP_REF=9e2169392f5e20bd99a7bcb5591f3a68b18645b9
 RUN git clone https://github.com/callenslouis/fatrop.git && \
-    git -C fatrop checkout fatropv1-implicit && \
+    git -C fatrop checkout ${FATROP_REF} && \
     git -C fatrop log -1 --format="fatrop at %h: %s"
 RUN mkdir fatrop/build && cd fatrop/build && \
     cmake .. \

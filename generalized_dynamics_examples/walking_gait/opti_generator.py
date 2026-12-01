@@ -189,7 +189,13 @@ class OptiGenerator():
         opti.minimize(obj)
         # opti.minimize(sumsqr(hcat(uu)))
         
-        opts_casadi = {'expand': True, 'detect_simple_bounds': True, 
+        # detect_simple_bounds is disabled: it turns the equality constraints x_0[1] == 0 (in f_g0_unique) and
+        # x_N[1] == stride length (in f_gK) into bounds with lb == ub. Fatrop relaxes those by bound_relax_factor
+        # and treats them as inequalities with a ~1e-8 wide slack interval, which puts huge barrier terms on the
+        # diagonal of the Hessian at the first and last stage. The resulting badly scaled stage-wise systems made
+        # the search directions inaccurate (iterative refinement failed in nearly every iteration with
+        # accelerated_ocp_type: 170 iterations instead of 146).
+        opts_casadi = {'expand': True, 'detect_simple_bounds': False,
                'structure_detection': 'auto'}
         opts_fatrop = {'tol': 1e-5, 'mu_init': 0.1, 'max_iter': 300, 'problem_type': 'ocp_type'}
         
@@ -317,7 +323,9 @@ class OptiGenerator():
         opti.minimize(obj)
 
         # the stage sizes tell the structure detection which variables are states
-        opts_casadi = {'expand': True, 'detect_simple_bounds': True, 'structure_detection': 'manual',
+        # detect_simple_bounds is disabled for the same reason as in generate_opti(): x_0[1] == 0 (in f_g0_path) and
+        # x_N[1] == stride length (in f_gK) must stay equality constraints instead of becoming lb == ub bounds
+        opts_casadi = {'expand': True, 'detect_simple_bounds': False, 'structure_detection': 'manual',
                        'nx': [self.nx]*(self.N+1), 'nu': [nu]*self.N + [0]}
         opts_fatrop = {'tol': 1e-5, 'mu_init': 0.1, 'max_iter': 300, 'problem_type': 'implicit_ocp_type',
                        'linsol_nb_of_implicit_states': n_qx}

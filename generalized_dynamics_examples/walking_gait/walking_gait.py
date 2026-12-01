@@ -72,9 +72,11 @@ def solve(config=None, problem_cache=None):
     print(f"other time per iteration: {stats['fatrop']['time_total']/nb_iterations*1000:.4f} ms")
                     
 
-    if config['visualize_solution']:   
-        visualize_gait_cycle(xx_sol, opti_generator.n_coords, opti_generator.N, 
+    if config['visualize_solution']:
+        visualize_gait_cycle(xx_sol, opti_generator.n_coords, opti_generator.N,
                             opti_generator.dt, config['problem_type'])
-        
+
+    return xx_sol, uu_sol, stats
+
 if __name__ == "__main__":
     solve()
