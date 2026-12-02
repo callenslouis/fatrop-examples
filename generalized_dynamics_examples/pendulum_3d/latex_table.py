@@ -1,5 +1,7 @@
 # LaTeX table (for the thesis) of the pendulum benchmark stored by main.py in solution.pkl
-#   python latex_table.py [solution.pkl] [--implicit velocities|restructured|full|both] [--title "8-pendulum"] [--out table.tex]
+#   python latex_table.py [results.pkl] [--implicit velocities|restructured|full|both] [--title "8-pendulum"] [--out table.tex]
+#   (default file: ocp_examples_pendulum.pkl, the run behind tab:ocp_results in the thesis; the output is the table
+#   as it is in the thesis: booktabs rules, empty top left cell)
 #   (default: only the implicit recursion with the next velocities as implicit states; files written before
 #   December 2026 only contain the obsolete restructured variant: use --implicit restructured for those)
 # Values are means over the nb_runs recorded solves of each method (the per-iteration value is mean(t_sd) /
@@ -15,16 +17,23 @@ import numpy as np
 # implicit velocities] (older files stop after implicit restructured; newer files have None for it)
 RESULT_INDEX = {'explicit': 1, 'normal': 2, 'accelerated': 3, 'implicit': 4, 'implicit_restructured': 5,
                 'implicit_velocities': 6}
-HEADERS = {'normal': ['Normal', 'LU'],
+HEADERS = {'normal': ['Normal', 'recursion'],
            'accelerated': ['Structure-exploiting', 'LU'],
            'implicit': ['Implicit recursion', '(all states implicit)'],  # only shown with --implicit full/both
            'implicit_restructured': ['Implicit', 'recursion'],  # positions implicit (obsolete)
            'implicit_velocities': ['Implicit', 'recursion']}
 REFERENCE = 'normal'
+REFERENCE_LABEL = 'Normal LU'  # in the comment line of the table (as in the thesis)
+THESIS_FILE = 'ocp_examples_pendulum.pkl'  # the results behind tab:ocp_results
 
 
 def header_cell(lines):
     return r'\begin{tabular}{@{}c@{}}' + r'\\'.join(lines) + r'\end{tabular}'
+
+
+def title_cell(title):
+    # top left cell: empty by default (as in the thesis, where the subcaption names the example), else a bold title
+    return f'\\textbf{{{title}}}' if title else ''
 
 
 def relative_difference(reference, value):
@@ -59,32 +68,34 @@ def latex_table(results, methods, title):
             (r'$t_\mathrm{total}$ (s)', lambda m: mean(m, 't_total'), lambda v: f'{v:.2f}'),
             (r'$t_\mathrm{sd}$ (s)', lambda m: mean(m, 't_search_direction'), lambda v: f'{v:.2f}'),
             (r'$t_\mathrm{sd}$ per iter. (ms)',
-             lambda m: mean(m, 't_search_direction') / mean(m, 'nb_iterations') * 1e3, lambda v: f'{v:.0f}')]
+             lambda m: mean(m, 't_search_direction') / mean(m, 'nb_iterations') * 1e3, lambda v: f'{v:.1f}')]
 
     headers = [header_cell(HEADERS[m]) for m in methods]
 
     # one column per method: the value, followed by the relative difference with respect to the reference in
     # brackets (the reference column only has the values)
     out = [r'\begin{tabular}{l|' + 'c' * len(methods) + '}',
-           f"    % in brackets: relative difference with respect to the {' '.join(HEADERS[REFERENCE])} (denominator)",
-           f'    \\textbf{{{title}}} & ' + ' & '.join(headers) + r' \\',
-           r'    \hline']
-    for i, (label, value, fmt) in enumerate(rows):
+           f'    % in brackets: relative difference with respect to the {REFERENCE_LABEL} (denominator)',
+           r'    \toprule',
+           f'    {title_cell(title)} & ' + ' & '.join(headers) + r' \\',
+           r'    \midrule']
+    for label, value, fmt in rows:
         cells = [fmt(value(m)) if m == REFERENCE
                  else f'{fmt(value(m))} ({relative_difference(value(REFERENCE), value(m))})' for m in methods]
-        out.append(f'    {label} & ' + ' & '.join(cells) + (r' \\' if i < len(rows) - 1 else ''))
+        out.append(f'    {label} & ' + ' & '.join(cells) + r' \\')
+    out.append(r'    \bottomrule')
     out.append(r'\end{tabular}')
     return '\n'.join(out)
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description='LaTeX table of the pendulum benchmark (solution.pkl of main.py)')
-    parser.add_argument('file', nargs='?', default='solution.pkl', help='results file (default: solution.pkl)')
+    parser.add_argument('file', nargs='?', default=THESIS_FILE, help=f'results file (default: {THESIS_FILE})')
     parser.add_argument('--implicit', choices=['velocities', 'both', 'restructured', 'full'], default='velocities',
                         help='implicit columns: the implicit recursion with the next velocities implicit (default), '
                              'the obsolete restructured one (only the positions implicit, in files written before '
                              'December 2026), the full one (all states implicit), or both (full and velocities)')
-    parser.add_argument('--title', default='8-pendulum', help='bold label in the top left cell')
+    parser.add_argument('--title', default='', help='bold label in the top left cell (default: empty)')
     parser.add_argument('--out', default=None, help='also write the table to this file')
     args = parser.parse_args()
 

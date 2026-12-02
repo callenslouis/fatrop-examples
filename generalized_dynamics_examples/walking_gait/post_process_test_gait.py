@@ -5,6 +5,7 @@ import numpy as np
 import re
 import sys
 from pathlib import Path
+from datetime import datetime
 
 FOLDER = 'stored_solutions'
 
@@ -58,13 +59,26 @@ def get_all_stats():
 # benchmark files written by main.py: the stats of every solve of one benchmark run (+ metadata)
 BENCHMARK_FOLDER = 'benchmark_results'
 
-# the given benchmark file, or the most recent one in BENCHMARK_FOLDER
+# the given benchmark file, or the most recent one in BENCHMARK_FOLDER: the .pkl file (any name) whose run started
+# last according to its metadata (files without a start time are ranked by modification time, after those with one)
 def load_benchmark(path=None):
     if path is None:
-        files = sorted(f for f in os.listdir(BENCHMARK_FOLDER) if f.startswith('benchmark_') and f.endswith('.pkl'))
-        if not files:
+        candidates = []
+        for f in os.listdir(BENCHMARK_FOLDER):
+            if not f.endswith('.pkl'):
+                continue
+            p = f'{BENCHMARK_FOLDER}/{f}'
+            try:
+                with open(p, 'rb') as fh:
+                    benchmark = pkl.load(fh)
+                started = benchmark['metadata']['started']
+                key = (1, datetime.fromisoformat(started).timestamp())
+            except Exception:
+                key = (0, os.path.getmtime(p))
+            candidates.append((key, p))
+        if not candidates:
             raise FileNotFoundError(f"No benchmark files found in {BENCHMARK_FOLDER}")
-        path = f'{BENCHMARK_FOLDER}/{files[-1]}'
+        path = max(candidates)[1]
     with open(path, 'rb') as f:
         return pkl.load(f), path
 
