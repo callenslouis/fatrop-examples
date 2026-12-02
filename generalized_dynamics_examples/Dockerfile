@@ -42,9 +42,11 @@ RUN mkdir blasfeo/build && cd blasfeo/build && \
 # Branch implicit-recursion-overhead: the optimized complete-pivoting LU kernel and trsm replicas (commit 76d0a50; same
 # algorithms and bit-identical results as fatropv1-implicit, which was used for the thesis tables of 6 November).
 # Commit 7418a10 (1 December 2026) adds the lower block-triangular implicit recursion, J_k = [D 0; Phi -I].
+# Commit ececf16 (2 December 2026) adds the reuse of the implicit preprocessing for inertia-correction retries and
+# the C-interface options linsol_implicit_phi_dl_route / linsol_implicit_reuse_preprocessing (both default true).
 # Pinned to a commit so the build is reproducible; to use another version, pass
 # --build-arg FATROP_REF=<commit> (a branch name works too, but then add --no-cache to get its newest head).
-ARG FATROP_REF=7418a108387c6b57f018c56ac297944dde08af35
+ARG FATROP_REF=ececf160547794c3ac9470970a93b61c1fe997ff
 RUN git clone https://github.com/callenslouis/fatrop.git && \
     git -C fatrop checkout ${FATROP_REF} && \
     git -C fatrop log -1 --format="fatrop at %h: %s"
